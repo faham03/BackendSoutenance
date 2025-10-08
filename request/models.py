@@ -6,6 +6,10 @@ def request_file_path(instance, filename):
     return f"requests/{instance.requester.username}/{filename}"
 
 
+def request_response_path(instance, filename):
+    return f"request_responses/{instance.requester.username}/{filename}"
+
+
 class Request(models.Model):
     TYPE_CHOICES = (
         ("academic_record", "Relevé de notes"),
@@ -27,13 +31,13 @@ class Request(models.Model):
         'users.User',
         on_delete=models.CASCADE,
         related_name="requests",
-        limit_choices_to={'role': 'student'}  # Seulement les étudiants
+        limit_choices_to={'role': 'student'}
     )
     type_request = models.CharField(max_length=20, choices=TYPE_CHOICES, verbose_name="Type de demande")
-    title = models.CharField(max_length=200, verbose_name="Titre de la demande", default="Demande administrative", blank=True)
+    title = models.CharField(max_length=200, verbose_name="Titre de la demande", default="Demande administrative",
+                             blank=True)
     description = models.TextField(verbose_name="Description")
 
-    # Lien vers Grade pour les réclamations de notes
     grade = models.ForeignKey(
         'grades.Grade',
         on_delete=models.CASCADE,
@@ -44,8 +48,18 @@ class Request(models.Model):
 
     status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="pending", verbose_name="Statut")
     admin_response = models.TextField(blank=True, null=True, verbose_name="Réponse de l'administration")
+
+    # ✅ CHAMP EXISTANT : Document de l'étudiant
     document = models.FileField(upload_to=request_file_path, blank=True, null=True,
                                 verbose_name="Document justificatif")
+
+    # ✅ NOUVEAU CHAMP : Document de réponse de l'admin (PDF)
+    admin_document = models.FileField(
+        upload_to=request_response_path,
+        blank=True,
+        null=True,
+        verbose_name="Document réponse (PDF)"
+    )
 
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Date de création")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Dernière modification")
@@ -67,17 +81,14 @@ class Request(models.Model):
 
     def clean(self):
         """Validation des données"""
-        # Vérifier que seuls les étudiants peuvent faire des demandes
         if self.requester.role != 'student':
             raise ValidationError("Seuls les étudiants peuvent faire des demandes.")
 
-        # Pour les réclamations de notes, un grade doit être spécifié
         if self.type_request == 'grade_appeal' and not self.grade:
             raise ValidationError({
                 'grade': "Une réclamation de note doit être associée à une note spécifique."
             })
 
-        # Vérifier que l'étudiant est bien propriétaire de la note
         if self.grade and self.grade.student != self.requester:
             raise ValidationError({
                 'grade': "Vous ne pouvez réclamer que vos propres notes."
@@ -89,3 +100,7 @@ class Request(models.Model):
 
     def __str__(self):
         return f"{self.title} - {self.requester.username} ({self.status})"
+
+    # ✅ NOUVELLE MÉTHODE : Vérifier si un document réponse existe
+    def has_admin_document(self):
+        return bool(self.admin_document)

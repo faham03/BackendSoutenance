@@ -9,7 +9,7 @@ from .serializers import (
     EventSerializer, EventCreateSerializer
 )
 from .permissions import IsAdminOrReadOnly
-
+from users.permissions import IsAdmin
 
 class FiliereViewSet(viewsets.ModelViewSet):
     queryset = Filiere.objects.all()
@@ -44,24 +44,46 @@ class CourseViewSet(viewsets.ModelViewSet):
     serializer_class = CourseSerializer
     permission_classes = [IsAdminOrReadOnly]
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ['filiere', 'level']
+    filterset_fields = ['filiere', 'level', 'teacher']  # ✅ AJOUT teacher
 
-    # ✅ NOUVEL ENDPOINT - MES COURS (PERSONNALISÉ PAR FILIÈRE/ANNÉE)
+    # ✅ ENDPOINT EXISTANT - Cours de l'étudiant
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def my_courses(self, request):
-        """Cours de l'étudiant connecté (basé sur sa filière/année)"""
+        """Cours de l'utilisateur connecté (étudiant ou professeur)"""
         user = request.user
 
-        if user.role != 'student' or not user.filiere or not user.annee:
-            return Response(
-                {"detail": "Réservé aux étudiants avec filière et année définies."},
-                status=403
+        if user.role == 'student':
+            # Étudiant : cours de sa filière/année
+            if not user.filiere or not user.annee:
+                return Response(
+                    {"detail": "Réservé aux étudiants avec filière et année définies."},
+                    status=403
+                )
+            courses = Course.objects.filter(
+                filiere=user.filiere,
+                annee=user.annee
             )
 
-        courses = Course.objects.filter(
-            filiere=user.filiere,
-            annee=user.annee
-        )
+        elif user.role == 'teacher':
+            # ✅ NOUVEAU : Professeur : cours qui lui sont assignés
+            courses = Course.objects.filter(teacher=user)
+
+        else:
+            # Admin : tous les cours
+            courses = Course.objects.all()
+
+        serializer = self.get_serializer(courses, many=True)
+        return Response(serializer.data)
+
+    # ✅ NOUVELLE ACTION : Cours par professeur (pour admin)
+    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated, IsAdmin])
+    def by_teacher(self, request):
+        """Cours par professeur (pour admin)"""
+        teacher_id = request.query_params.get('teacher_id')
+        if not teacher_id:
+            return Response({"detail": "Paramètre teacher_id requis."}, status=400)
+
+        courses = Course.objects.filter(teacher_id=teacher_id)
         serializer = self.get_serializer(courses, many=True)
         return Response(serializer.data)
 

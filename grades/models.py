@@ -65,9 +65,10 @@ class Grade(models.Model):
         verbose_name = "Note"
         verbose_name_plural = "Notes"
         ordering = ['-evaluation_date', 'course']
-        unique_together = ['student', 'course', 'evaluation_type', 'evaluation_date']
+        unique_together = ['student', 'course', 'evaluation_type', 'evaluation_date','semester']
 
     def clean(self):
+        # Validations existantes...
         if self.created_by and self.created_by.role != 'teacher':
             raise ValidationError({
                 'created_by': "Seuls les enseignants peuvent attribuer des notes."
@@ -76,6 +77,19 @@ class Grade(models.Model):
         if self.student.role != 'student':
             raise ValidationError({
                 'student': "Seuls les étudiants peuvent recevoir des notes."
+            })
+
+        # ✅ NOUVELLE VALIDATION: Cohérence étudiant/cours
+        if (self.student.filiere and self.course.filiere and
+                self.student.filiere != self.course.filiere):
+            raise ValidationError({
+                'student': f"L'étudiant n'appartient pas à la filière {self.course.filiere.name}"
+            })
+
+        if (self.student.annee and self.course.annee and
+                self.student.annee != self.course.annee):
+            raise ValidationError({
+                'student': f"L'étudiant n'est pas dans l'année {self.course.annee.name}"
             })
 
     def save(self, *args, **kwargs):

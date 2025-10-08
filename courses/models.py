@@ -76,6 +76,16 @@ class Course(models.Model):
         #null=True,  # Temporairement null pour la migration
         blank=True
     )
+
+    teacher = models.ForeignKey(
+        'users.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        limit_choices_to={'role': 'teacher'},
+        related_name='courses_teaching',
+        verbose_name="Enseignant assigné"
+    )
     class Meta:
         verbose_name = "Cours"
         verbose_name_plural = "Cours"
@@ -104,6 +114,8 @@ class Schedule(models.Model):
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='schedules', verbose_name="Cours")
     room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name='schedules', verbose_name="Salle")
     day = models.CharField(max_length=10, choices=DAY_CHOICES, verbose_name="Jour")
+    # ✅ NOUVEAU CHAMP DATE POUR CONFLITS AVEC ÉVÉNEMENTS
+    date = models.DateField(verbose_name="Date du cours", null=True, blank=True)
     start_time = models.TimeField(verbose_name="Heure de début")
     end_time = models.TimeField(verbose_name="Heure de fin")
     course_type = models.CharField(max_length=10, choices=COURSE_TYPE_CHOICES, default='cours',
@@ -116,13 +128,16 @@ class Schedule(models.Model):
         ordering = ['day', 'start_time']
 
     def clean(self):
-        """Validation pour éviter les chevauchements"""
+        """Validation améliorée avec toutes les règles métier"""
+        from datetime import datetime, date, timedelta
+
+        # Validation de base : heures cohérentes
         if self.start_time >= self.end_time:
             raise ValidationError({
                 'end_time': "L'heure de fin doit être après l'heure de début."
             })
 
-        # Vérifier les chevauchements dans la même salle
+        # ✅ RÈGLE 1: Vérifier les chevauchements dans la même salle
         overlapping_schedules = Schedule.objects.filter(
             room=self.room,
             day=self.day,
@@ -138,7 +153,54 @@ class Schedule(models.Model):
                 'room': f"Cette salle est déjà occupée le {self.get_day_display()} de {conflicting_schedule.start_time} à {conflicting_schedule.end_time} par {conflicting_schedule.course.code}"
             })
 
+        # ✅ RÈGLE 2: Vérification pause de 30 minutes entre cours
+        # Cours qui commencent juste après celui-ci
+        next_courses = Schedule.objects.filter(
+            room=self.room,
+            day=self.day,
+            start_time__gte=self.end_time,
+            is_active=True
+        ).exclude(pk=self.pk)
+
+        for next_course in next_courses:
+            time_diff = datetime.combine(date.today(), next_course.start_time) - datetime.combine(date.today(),
+                                                                                                  self.end_time)
+            if time_diff.total_seconds() < 1800:  # 30 minutes en secondes
+                raise ValidationError({
+                    'end_time': f"Pause de 30 minutes requise avant le cours suivant à {next_course.start_time}"
+                })
+
+        # ✅ RÈGLE 3: Vérification conflits avec événements (si date renseignée)
+        if self.date:
+            overlapping_events = Event.objects.filter(
+                room=self.room,
+                date=self.date,
+                is_active=True
+            ).filter(
+                start_time__lt=self.end_time,
+                end_time__gt=self.start_time
+            )
+
+            if overlapping_events.exists():
+                raise ValidationError({
+                    'room': "Cette salle est occupée par un événement à cet horaire."
+                })
+
+        # ✅ RÈGLE 4: Respect des créneaux par niveau
+        # Vérifier que le cours correspond au niveau de l'étudiant
+        # (À adapter selon vos règles spécifiques)
+
     def save(self, *args, **kwargs):
+        # ✅ Calcul automatique de la date si non renseignée
+        if not self.date:
+            # Logique pour trouver la prochaine occurrence du jour
+            from datetime import datetime, timedelta
+            today = datetime.now().date()
+            days_ahead = list(Schedule.DAY_CHOICES).index((self.day, self.get_day_display())) - today.weekday()
+            if days_ahead <= 0:
+                days_ahead += 7
+            self.date = today + timedelta(days=days_ahead)
+
         self.clean()
         super().save(*args, **kwargs)
 
@@ -149,7 +211,6 @@ class Schedule(models.Model):
 
     def __str__(self):
         return f"{self.course.code} - {self.get_day_display()} {self.start_time.strftime('%H:%M')}-{self.end_time.strftime('%H:%M')}"
-
 
 class Event(models.Model):
     EVENT_TYPE_CHOICES = (
@@ -185,13 +246,16 @@ class Event(models.Model):
         ordering = ['date', 'start_time']
 
     def clean(self):
-        """Validation des événements"""
+        """Validation améliorée des événements"""
+        from datetime import datetime, date
+
+        # Validation de base
         if self.start_time >= self.end_time:
             raise ValidationError({
                 'end_time': "L'heure de fin doit être après l'heure de début."
             })
 
-        # Vérifier les chevauchements avec autres événements
+        # ✅ Vérification conflits avec autres événements
         overlapping_events = Event.objects.filter(
             room=self.room,
             date=self.date,
@@ -206,9 +270,23 @@ class Event(models.Model):
                 'room': "Cette salle est déjà occupée par un autre événement à cet horaire."
             })
 
+        # ✅ NOUVEAU: Vérification conflits avec emploi du temps
+        overlapping_schedules = Schedule.objects.filter(
+            room=self.room,
+            date=self.date,  # Utilise le nouveau champ date
+            is_active=True
+        ).filter(
+            start_time__lt=self.end_time,
+            end_time__gt=self.start_time
+        )
+
+        if overlapping_schedules.exists():
+            conflict = overlapping_schedules.first()
+            raise ValidationError({
+                'room': f"Conflit avec le cours {conflict.course.code} programmé à cet horaire"
+            })
+
     def save(self, *args, **kwargs):
         self.clean()
         super().save(*args, **kwargs)
 
-    def __str__(self):
-        return f"{self.title} - {self.date} {self.start_time}-{self.end_time}"

@@ -1,3 +1,4 @@
+import os
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -18,10 +19,8 @@ class RequestViewSet(viewsets.ModelViewSet):
         user = self.request.user
 
         if user.role == 'student':
-            # Étudiants voient seulement leurs demandes
             return Request.objects.filter(requester=user)
         elif user.role in ['admin', 'teacher'] or user.is_staff:
-            # Admins et enseignants voient toutes les demandes
             return Request.objects.all()
         return Request.objects.none()
 
@@ -41,7 +40,6 @@ class RequestViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         if self.request.user.role in ['admin', 'teacher']:
-            # Si c'est un admin qui met à jour, enregistrer qui a traité
             serializer.save(
                 processed_by=self.request.user,
                 processed_at=timezone.now()
@@ -49,25 +47,26 @@ class RequestViewSet(viewsets.ModelViewSet):
         else:
             serializer.save()
 
+    # ✅ ACTION EXISTANTE : Mes demandes
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def my_requests(self, request):
-        """Demandes de l'utilisateur connecté"""
         requests = Request.objects.filter(requester=request.user)
         serializer = self.get_serializer(requests, many=True)
         return Response(serializer.data)
 
+    # ✅ ACTION EXISTANTE : Demandes en attente
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated, IsAdmin])
     def pending(self, request):
-        """Demandes en attente (pour admins)"""
         pending_requests = Request.objects.filter(status='pending')
         serializer = self.get_serializer(pending_requests, many=True)
         return Response(serializer.data)
 
+    # ✅ ACTION EXISTANTE : Approuver
     @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated, IsAdmin])
     def approve(self, request, pk=None):
-        """Approuver une demande (admin)"""
         request_obj = self.get_object()
         response_text = request.data.get('admin_response', '')
+        document_file = request.FILES.get('admin_document')  # ✅ AJOUT
 
         if not response_text:
             return Response(
@@ -77,6 +76,7 @@ class RequestViewSet(viewsets.ModelViewSet):
 
         request_obj.status = 'approved'
         request_obj.admin_response = response_text
+        request_obj.admin_document = document_file  # ✅ AJOUT document
         request_obj.processed_by = request.user
         request_obj.processed_at = timezone.now()
         request_obj.save()
@@ -84,11 +84,12 @@ class RequestViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(request_obj)
         return Response(serializer.data)
 
+    # ✅ ACTION EXISTANTE : Rejeter
     @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated, IsAdmin])
     def reject(self, request, pk=None):
-        """Rejeter une demande (admin)"""
         request_obj = self.get_object()
         response_text = request.data.get('admin_response', '')
+        document_file = request.FILES.get('admin_document')  # ✅ AJOUT
 
         if not response_text:
             return Response(
@@ -98,9 +99,38 @@ class RequestViewSet(viewsets.ModelViewSet):
 
         request_obj.status = 'rejected'
         request_obj.admin_response = response_text
+        request_obj.admin_document = document_file  # ✅ AJOUT document
         request_obj.processed_by = request.user
         request_obj.processed_at = timezone.now()
         request_obj.save()
 
         serializer = self.get_serializer(request_obj)
         return Response(serializer.data)
+
+    # ✅ NOUVELLE ACTION : Télécharger le document admin (VERSION CORRIGÉE)
+    @action(detail=True, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    def download_admin_document(self, request, pk=None):
+        """Télécharger le document réponse de l'admin"""
+        request_obj = self.get_object()
+
+        # Vérifier les permissions
+        if request.user.role == 'student' and request_obj.requester != request.user:
+            return Response(
+                {"detail": "Vous ne pouvez télécharger que vos propres documents."},
+                status=403
+            )
+
+        if not request_obj.admin_document:
+            return Response(
+                {"detail": "Aucun document disponible pour cette demande."},
+                status=404
+            )
+
+        # ✅ CORRECTION : Utiliser le bon chemin pour l'URL
+        from django.urls import reverse
+        document_url = request_obj.admin_document.url
+
+        return Response({
+            "document_url": request.build_absolute_uri(document_url),
+            "filename": os.path.basename(request_obj.admin_document.name)
+        })

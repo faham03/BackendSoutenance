@@ -98,12 +98,30 @@ class NotificationViewSet(viewsets.ModelViewSet):
     def mark_all_read(self, request):
         """Marquer toutes les notifications comme lues"""
         Notification.objects.filter(user=request.user, is_read=False).update(is_read=True)
-
         return Response({"message": "Toutes les notifications ont été marquées comme lues."})
 
     @action(detail=False, methods=['get'])
     def unread_count(self, request):
         """Compter les notifications non lues"""
         count = Notification.objects.filter(user=request.user, is_read=False).count()
-
         return Response({"unread_count": count})
+
+    # ✅ NOUVELLES ACTIONS AJOUTÉES
+    @action(detail=False, methods=['get'])
+    def recent(self, request):
+        """Dernières notifications (limité à 10)"""
+        notifications = self.get_queryset()[:10]
+        serializer = self.get_serializer(notifications, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=['get'])
+    def by_type(self, request):
+        """Notifications filtrées par type"""
+        notif_type = request.query_params.get('type')
+        if notif_type:
+            notifications = self.get_queryset().filter(notification_type=notif_type)
+        else:
+            notifications = self.get_queryset()
+
+        serializer = self.get_serializer(notifications, many=True)
+        return Response(serializer.data)
