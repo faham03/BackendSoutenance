@@ -8,6 +8,7 @@ class GradeSerializer(serializers.ModelSerializer):
     course_code = serializers.CharField(source='course.code', read_only=True)
     course_title = serializers.CharField(source='course.title', read_only=True)
     created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
 
     class Meta:
         model = Grade
@@ -15,17 +16,24 @@ class GradeSerializer(serializers.ModelSerializer):
             'id', 'student', 'student_name', 'student_matricule', 'course', 'course_code',
             'course_title', 'value', 'weight', 'evaluation_type', 'comment',
             'evaluation_date', 'semester', 'created_by', 'created_by_name',
-            'created_at', 'status'
+            'created_at', 'status', 'status_display'
         ]
         read_only_fields = ['id', 'created_at']
 
 
 class GradeCreateSerializer(serializers.ModelSerializer):
+    status = serializers.ChoiceField(
+        choices=['pending', 'validated'],
+        default='validated',
+        required=False,
+        help_text="Par défaut, la note est validée automatiquement"
+    )
+
     class Meta:
         model = Grade
         fields = [
             'student', 'course', 'value', 'weight', 'evaluation_type',
-            'comment', 'evaluation_date', 'semester'
+            'comment', 'evaluation_date', 'semester', 'status'
         ]
 
     def validate(self, data):
@@ -48,6 +56,11 @@ class GradeCreateSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         # Assigner automatiquement l'enseignant connecté
         validated_data['created_by'] = self.context['request'].user
+
+        # Si pas de status spécifié, valider automatiquement
+        if 'status' not in validated_data:
+            validated_data['status'] = 'validated'
+
         return super().create(validated_data)
 
 
@@ -56,13 +69,14 @@ class GradeClaimSerializer(serializers.ModelSerializer):
     course_code = serializers.CharField(source='grade.course.code', read_only=True)
     course_title = serializers.CharField(source='grade.course.title', read_only=True)
     grade_value = serializers.DecimalField(source='grade.value', read_only=True, max_digits=5, decimal_places=2)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
 
     class Meta:
         model = GradeClaim
         fields = [
             'id', 'grade', 'student', 'student_name', 'course_code', 'course_title',
-            'grade_value', 'reason', 'created_at', 'status', 'admin_response',
-            'responded_at', 'responded_by'
+            'grade_value', 'reason', 'created_at', 'status', 'status_display',
+            'admin_response', 'responded_at', 'responded_by'
         ]
         read_only_fields = ['id', 'created_at', 'responded_at', 'responded_by']
 
