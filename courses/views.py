@@ -110,7 +110,6 @@ class ScheduleViewSet(viewsets.ModelViewSet):
             weekly_data[day].append(ScheduleSerializer(schedule).data)
         return Response(weekly_data)
 
-    # ✅ NOUVEL ENDPOINT - MON EMPLOI DU TEMPS (PERSONNALISÉ)
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def my_schedule(self, request):
         """Emploi du temps personnel de l'étudiant connecté"""
